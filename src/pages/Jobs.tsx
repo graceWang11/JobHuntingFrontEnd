@@ -145,7 +145,7 @@ export function Jobs() {
     // visaSponsorship is intentionally not a hard filter: the backend already
     // drops citizenship-only / clearance-required roles upstream, and most
     // listings don't mention sponsorship at all. Filtering on the boolean
-    // would hide most surviving listings. The flag still influences matchScore.
+    // would hide most surviving listings.
 
     if (sort === 'match') arr = [...arr].sort((a, b) => b.matchScore - a.matchScore);
     if (sort === 'newest') arr = [...arr].sort((a, b) => +new Date(b.postedAt) - +new Date(a.postedAt));
@@ -175,6 +175,16 @@ export function Jobs() {
     });
   };
 
+  // Jobs whose JD is too thin to score are listed apart, never ranked by a fake %.
+  const groups = [
+    { title: 'Resume matches', hint: '', jobs: filtered.filter((j) => j.matchStatus !== 'insufficient') },
+    {
+      title: 'Not enough detail to score',
+      hint: 'These listings name fewer than three skills we recognise. Check them manually.',
+      jobs: filtered.filter((j) => j.matchStatus === 'insufficient'),
+    },
+  ].filter((g) => g.jobs.length > 0);
+
   return (
     <div className="space-y-10" style={{ perspective: '1200px' }}>
       {/* Header */}
@@ -189,8 +199,10 @@ export function Jobs() {
               </span>
             ) : (
               <>
-                <span className="font-bold text-grad">{filtered.length}</span> matches from your
-                automated scout
+                <span className="font-bold text-grad">
+                  {filtered.filter((j) => j.matchStatus !== 'insufficient').length}
+                </span>{' '}
+                resume matches
                 {lastRefreshedAt && (
                   <span className="ml-2 text-ink-mute/80">
                     · updated {formatRefreshed(lastRefreshedAt)}
@@ -374,7 +386,15 @@ export function Jobs() {
             </p>
           </Card>
         )}
-        {filtered.map((j, i) => {
+        {groups.map((group) => (
+          <section key={group.title} className="space-y-4">
+            <div>
+              <h2 className="font-display font-bold text-xl text-ink">
+                {group.title} ({group.jobs.length})
+              </h2>
+              {group.hint && <p className="text-sm text-ink-mute">{group.hint}</p>}
+            </div>
+        {group.jobs.map((j, i) => {
           const t = trackedById.get(j.id);
           return (
             <ParallaxLayer key={j.id} depth={4 + (i % 4) * 3}>
@@ -396,6 +416,8 @@ export function Jobs() {
             </ParallaxLayer>
           );
         })}
+          </section>
+        ))}
       </div>
     </div>
   );
@@ -509,7 +531,7 @@ export function JobRow({
             <div className="flex items-center gap-3 shrink-0">
               <div className="text-right">
                 <div className="font-display font-extrabold text-lg text-grad">
-                  {job.matchScore}%
+                  {job.matchStatus === 'insufficient' ? 'N/A' : `${job.matchScore}%`}
                 </div>
                 <div className="text-[10px] uppercase tracking-wider font-bold text-ink-mute">
                   match
@@ -680,7 +702,6 @@ export function JobRow({
 }
 
 function JobDetail({ job }: { job: Job }) {
-  const { preferences } = useUser();
   const { byId, patch } = useTrackedJobs();
   const tracked = byId.get(job.id) ?? null;
 
@@ -697,17 +718,6 @@ function JobDetail({ job }: { job: Job }) {
   );
   const [savingInterview, setSavingInterview] = useState(false);
   const [savedInterview, setSavedInterview] = useState(false);
-
-  // Resume↔JD skill match: highlight any tech skill the candidate already has.
-  // Normalisation is intentionally light — lowercasing + whitespace squashing.
-  // Heavier rules (stripping punctuation, stemming) caused too many false
-  // positives like 'C' matching 'C#'.
-  const resumeSkillSet = useMemo(() => {
-    const norm = (s: string) => s.toLowerCase().trim().replace(/\s+/g, ' ');
-    return new Set((preferences.keywords ?? []).map(norm));
-  }, [preferences.keywords]);
-  const isMatched = (skill: string) =>
-    resumeSkillSet.has(skill.toLowerCase().trim().replace(/\s+/g, ' '));
 
   // Reset editors when the expanded job changes or the tracked row arrives.
   useEffect(() => {
@@ -765,10 +775,19 @@ function JobDetail({ job }: { job: Job }) {
       <div className="neu rounded-2xl p-4">
         <div className="text-xs font-semibold uppercase tracking-wider text-ink-mute">Match</div>
         <div className="flex items-center justify-between mt-1">
-          <div className="font-display text-3xl font-extrabold text-grad">{job.matchScore}%</div>
+          <div className="font-display text-3xl font-extrabold text-grad">
+            {job.matchStatus === 'insufficient' ? 'Not enough detail' : `${job.matchScore}%`}
+          </div>
           <Sparkles size={20} className="text-accent-violet" />
         </div>
-        <Progress value={job.matchScore} className="mt-2" />
+        {job.matchStatus !== 'insufficient' && (
+          <Progress value={job.matchScore} className="mt-2" />
+        )}
+        {job.bestResume && (
+          <p className="text-sm text-ink-soft mt-3">
+            Best resume to send: <strong className="text-ink">{job.bestResume}</strong>
+          </p>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-3 mt-3">
@@ -808,44 +827,8 @@ function JobDetail({ job }: { job: Job }) {
         )}
       </div>
 
-      {((job.techSkills && job.techSkills.length > 0) || job.tags.length > 0) && (() => {
-        const skills = job.techSkills && job.techSkills.length > 0 ? job.techSkills : job.tags;
-        const matchedCount = skills.filter(isMatched).length;
-        return (
-          <div className="mt-4">
-            <div className="text-xs font-semibold uppercase tracking-wider text-ink-mute mb-2 flex items-center gap-2 flex-wrap">
-              <span>Tech &amp; skills</span>
-              {job.techSkills && job.techSkills.length > 0 && (
-                <span className="normal-case tracking-normal text-ink-mute/70 font-normal">
-                  · extracted from JD
-                </span>
-              )}
-              {matchedCount > 0 && (
-                <span className="normal-case tracking-normal font-bold text-emerald-600 inline-flex items-center gap-1">
-                  <Check size={12} /> {matchedCount} from your resume
-                </span>
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {skills.map((t) => {
-                const matched = isMatched(t);
-                return (
-                  <Chip
-                    key={t}
-                    leftIcon={matched ? <Check size={11} /> : undefined}
-                    className={cn(
-                      matched &&
-                        '!bg-emerald-50 !text-emerald-700 !ring-1 !ring-emerald-200 !font-bold',
-                    )}
-                  >
-                    {t}
-                  </Chip>
-                );
-              })}
-            </div>
-          </div>
-        );
-      })()}
+      <SkillList title="Skills you have" skills={job.techSkills ?? []} matched />
+      <SkillList title="Skills missing from your resume" skills={job.missingSkills ?? []} />
 
       {job.visaSponsorship && (
         <div className="mt-4 glass rounded-2xl p-3 flex items-center gap-2 text-sm text-ink-soft">
@@ -997,6 +980,36 @@ function JobDetail({ job }: { job: Job }) {
           </p>
         </div>
       )}
+    </div>
+  );
+}
+
+function SkillList({
+  title,
+  skills,
+  matched = false,
+}: {
+  title: string;
+  skills: string[];
+  matched?: boolean;
+}) {
+  if (skills.length === 0) return null;
+  return (
+    <div className="mt-4">
+      <div className="text-xs font-semibold uppercase tracking-wider text-ink-mute mb-2">
+        {title} ({skills.length})
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {skills.map((s) => (
+          <Chip
+            key={s}
+            leftIcon={matched ? <Check size={11} /> : <X size={11} />}
+            className={cn(!matched && '!text-accent-rose')}
+          >
+            {s}
+          </Chip>
+        ))}
+      </div>
     </div>
   );
 }

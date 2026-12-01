@@ -84,7 +84,10 @@ export interface Job {
   tags: string[];
   visaSponsorship: boolean;
   experience: ExperienceLevel;
-  matchScore: number; // 0-100
+  matchScore: number; // 0-100, share of JD skills covered by the resume
+  matchStatus?: 'scored' | 'insufficient';
+  missingSkills?: string[];
+  bestResume?: string;
   source: 'LinkedIn' | 'Indeed' | 'Wellfound' | 'Greenhouse' | 'Lever' | 'Direct';
   status?: ApplicationStatus;
   url?: string;

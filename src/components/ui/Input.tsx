@@ -32,8 +32,8 @@ export function Input({
         <input
           className={cn(
             'input-neu',
-            leftIcon && 'pl-12',
-            rightIcon && 'pr-12',
+            !!leftIcon && 'pl-12',
+            !!rightIcon && 'pr-12',
             error && 'ring-2 ring-accent-rose/60'
           )}
           {...rest}

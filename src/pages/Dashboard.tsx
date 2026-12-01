@@ -266,7 +266,7 @@ export function Dashboard() {
                       </div>
                     </div>
                     <div className="hidden md:flex flex-col items-end shrink-0">
-                      <div className="text-sm font-bold text-grad">{j.matchScore}%</div>
+                      <div className="text-sm font-bold text-grad">{j.matchStatus === 'insufficient' ? 'N/A' : `${j.matchScore}%`}</div>
                       <div className="text-xs text-ink-mute">match</div>
                     </div>
                     <Link to="/jobs">
