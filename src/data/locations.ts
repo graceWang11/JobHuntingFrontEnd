@@ -1,19 +1,13 @@
+// Bare city names: the backend matches them as substrings of a job's location.
 export const POPULAR_LOCATIONS = [
-  'Remote',
-  'San Francisco, CA',
-  'New York, NY',
-  'Los Angeles, CA',
-  'Seattle, WA',
-  'Austin, TX',
-  'Boston, MA',
-  'Chicago, IL',
-  'Toronto, Canada',
-  'Vancouver, Canada',
-  'London, UK',
-  'Berlin, Germany',
-  'Amsterdam, NL',
-  'Sydney, Australia',
-  'Singapore',
+  'Adelaide',
+  'Melbourne',
+  'Sydney',
+  'Brisbane',
+  'Perth',
+  'Canberra',
+  'Hobart',
+  'Darwin',
 ];
 
 export const POPULAR_ROLES = [

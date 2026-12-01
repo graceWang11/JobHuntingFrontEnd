@@ -43,6 +43,7 @@ import { useTrackedJobs } from '../context/TrackedJobsContext';
 import { fetchMatchedJobs } from '../lib/jobs';
 import { POPULAR_LOCATIONS } from '../data/locations';
 import type { ApplicationStatus, Job, JobType, TrackedJob } from '../lib/types';
+import { SALARY_MAX } from '../lib/userState';
 import { cn } from '../lib/cn';
 
 type Sort = 'match' | 'newest' | 'salary';
@@ -80,7 +81,7 @@ export function Jobs() {
       const seq = ++requestSeqRef.current;
       setLoadingMatches(true);
       return fetchMatchedJobs(
-        { preferences, resumeSkills: preferences.keywords },
+        { preferences, resumeSkills: preferences.resumeSkills },
         { refresh },
       )
         .then((next) => {
@@ -322,9 +323,9 @@ export function Jobs() {
 
             <div className="md:col-span-2">
               <RangeSlider
-                label="Salary range (USD)"
-                min={40000}
-                max={400000}
+                label="Salary range (AUD)"
+                min={0}
+                max={SALARY_MAX}
                 step={5000}
                 valueMin={preferences.minSalary}
                 valueMax={preferences.maxSalary}

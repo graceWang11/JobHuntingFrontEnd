@@ -6,6 +6,7 @@ import {
   Sparkles,
   User as UserIcon,
   FileText,
+  ShieldCheck,
   SlidersHorizontal,
   Check,
   Upload,
@@ -29,17 +30,21 @@ import { RangeSlider } from '../components/ui/RangeSlider';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { Progress } from '../components/ui/Progress';
 import { LocationPicker } from '../components/ui/LocationPicker';
-import { useUser, DEFAULT_PREFERENCES } from '../context/UserContext';
+import { useUser } from '../context/UserContext';
+import { DEFAULT_PREFERENCES, SALARY_MAX } from '../lib/userState';
+import { WORK_RIGHTS, workRightsError } from '../lib/workRights';
+import { WorkRightsFields } from '../components/WorkRightsFields';
 import { POPULAR_LOCATIONS, POPULAR_ROLES } from '../data/locations';
-import { parseResumeSkills } from '../lib/resume';
+import { fetchSavedSkills, parseResumeSkills, resumeErrorMessage } from '../lib/resume';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
 import { cn } from '../lib/cn';
 
-type Step = 0 | 1 | 2 | 3 | 4;
+type Step = 0 | 1 | 2 | 3 | 4 | 5;
 
 const STEPS = [
   { icon: Sparkles, title: 'Welcome' },
   { icon: UserIcon, title: 'About You' },
+  { icon: ShieldCheck, title: 'Work rights' },
   { icon: FileText, title: 'Resume' },
   { icon: SlidersHorizontal, title: 'Preferences' },
   { icon: Check, title: 'Done' },
@@ -53,7 +58,7 @@ const JOB_TYPE_OPTS: { value: JobType; label: string; icon: React.ReactNode }[] 
 
 const EXPERIENCE_OPTS: { value: ExperienceLevel; label: string }[] = [
   { value: 'intern', label: 'Intern' },
-  { value: 'entry', label: 'Entry' },
+  { value: 'entry', label: 'Graduate / Junior' },
   { value: 'mid', label: 'Mid' },
   { value: 'senior', label: 'Senior' },
   { value: 'lead', label: 'Lead / Staff' },
@@ -61,16 +66,17 @@ const EXPERIENCE_OPTS: { value: ExperienceLevel; label: string }[] = [
 
 export function Onboarding() {
   const navigate = useNavigate();
-  const { setProfile, setPreferences, completeOnboarding, setAuthenticated } = useUser();
+  const { profile, setProfile, setPreferences, completeOnboarding, setAuthenticated } = useUser();
 
   const [step, setStep] = useState<Step>(0);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [dob, setDob] = useState('');
-  const [avatar, setAvatar] = useState('🦊');
+  const [fullName, setFullName] = useState(profile?.fullName ?? '');
+  const [email, setEmail] = useState(profile?.email ?? '');
+  const [dob, setDob] = useState(profile?.dob ?? '');
+  const [avatar, setAvatar] = useState(profile?.avatar ?? '🦊');
 
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [extractedSkills, setExtractedSkills] = useState<string[]>([]);
+  const [resumeError, setResumeError] = useState('');
   const [parsingResume, setParsingResume] = useState(false);
 
   const [prefs, setPrefs] = useState<UserPreferences>(DEFAULT_PREFERENCES);
@@ -80,24 +86,44 @@ export function Onboarding() {
 
   const canNext = useMemo(() => {
     if (step === 1) return fullName.trim().length > 1 && email.includes('@') && dob;
+    if (step === 2) return workRightsError(prefs) === null;
+    if (step === 3) return prefs.resumeSkills.length > 0 && !parsingResume;
+    if (step === 4) return prefs.jobTypes.length > 0 && prefs.locations.length > 0;
     return true;
-  }, [step, fullName, email, dob]);
+  }, [step, fullName, email, dob, prefs, parsingResume]);
+
+  // Start from the resumes already on the server; the user confirms or edits.
+  useEffect(() => {
+    let cancelled = false;
+    fetchSavedSkills()
+      .then(({ skills }) => {
+        if (cancelled) return;
+        setExtractedSkills((s) => Array.from(new Set([...s, ...skills])));
+        setPrefs((p) => ({
+          ...p,
+          resumeSkills: Array.from(new Set([...p.resumeSkills, ...skills])),
+        }));
+      })
+      .catch(() => undefined); // server offline: skills can be typed in
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const next = () => setStep((s) => (Math.min(s + 1, totalSteps - 1) as Step));
   const back = () => setStep((s) => (Math.max(s - 1, 0) as Step));
 
   const onResume = (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
-    if (f) setResumeFile(f);
+    if (f) {
+      setResumeError('');
+      setResumeFile(f);
+    }
   };
 
   const clearResume = () => {
-    setPrefs((p) => ({
-      ...p,
-      keywords: p.keywords.filter((k) => !extractedSkills.includes(k)),
-    }));
     setResumeFile(null);
-    setExtractedSkills([]);
+    setResumeError('');
   };
 
   useEffect(() => {
@@ -107,11 +133,14 @@ export function Onboarding() {
     parseResumeSkills(resumeFile)
       .then((res) => {
         if (cancelled) return;
-        setExtractedSkills(res.skills);
+        setExtractedSkills((s) => Array.from(new Set([...s, ...res.skills])));
         setPrefs((p) => ({
           ...p,
-          keywords: Array.from(new Set([...p.keywords, ...res.skills])),
+          resumeSkills: Array.from(new Set([...p.resumeSkills, ...res.skills])),
         }));
+      })
+      .catch((e) => {
+        if (!cancelled) setResumeError(resumeErrorMessage(e));
       })
       .finally(() => {
         if (!cancelled) setParsingResume(false);
@@ -124,9 +153,9 @@ export function Onboarding() {
   const toggleSkill = (skill: string) => {
     setPrefs((p) => ({
       ...p,
-      keywords: p.keywords.includes(skill)
-        ? p.keywords.filter((x) => x !== skill)
-        : [...p.keywords, skill],
+      resumeSkills: p.resumeSkills.includes(skill)
+        ? p.resumeSkills.filter((x) => x !== skill)
+        : [...p.resumeSkills, skill],
     }));
   };
 
@@ -136,13 +165,13 @@ export function Onboarding() {
     setExtractedSkills((s) => (s.includes(v) ? s : [...s, v]));
     setPrefs((p) => ({
       ...p,
-      keywords: p.keywords.includes(v) ? p.keywords : [...p.keywords, v],
+      resumeSkills: p.resumeSkills.includes(v) ? p.resumeSkills : [...p.resumeSkills, v],
     }));
   };
 
   const removeSkill = (skill: string) => {
     setExtractedSkills((s) => s.filter((x) => x !== skill));
-    setPrefs((p) => ({ ...p, keywords: p.keywords.filter((x) => x !== skill) }));
+    setPrefs((p) => ({ ...p, resumeSkills: p.resumeSkills.filter((x) => x !== skill) }));
   };
 
   const finish = () => {
@@ -153,6 +182,8 @@ export function Onboarding() {
       avatar,
       resumeFileName: resumeFile?.name,
       resumeUploadedAt: resumeFile ? new Date().toISOString() : undefined,
+      avatarImage: profile?.avatarImage,
+      connections: profile?.connections,
       headline: prefs.desiredRoles[0] || 'Job seeker',
     });
     setPreferences(prefs);
@@ -192,16 +223,16 @@ export function Onboarding() {
         {/* Stepper */}
         <ParallaxLayer depth={10}>
           <Card variant="glass" className="!p-5 mb-5">
-          <div className="flex items-center gap-2 md:gap-4 mb-3">
+          <div className="flex items-center justify-between sm:justify-start gap-0.5 sm:gap-2 md:gap-4 mb-3">
             {STEPS.map((s, i) => {
               const Icon = s.icon;
               const isActive = i === step;
               const isDone = i < step;
               return (
-                <div key={s.title} className="flex items-center flex-1">
+                <div key={s.title} className="flex items-center sm:flex-1">
                   <div
                     className={cn(
-                      'h-10 w-10 rounded-2xl grid place-items-center transition shrink-0',
+                      'h-9 w-9 sm:h-10 sm:w-10 rounded-2xl grid place-items-center transition shrink-0',
                       isActive
                         ? 'bg-accent-grad text-white shadow-[0_8px_24px_rgba(124,92,255,0.5)]'
                         : isDone
@@ -214,7 +245,7 @@ export function Onboarding() {
                   {i < STEPS.length - 1 && (
                     <div
                       className={cn(
-                        'flex-1 h-1 mx-2 rounded-full',
+                        'hidden sm:block flex-1 h-1 mx-2 rounded-full',
                         i < step ? 'bg-accent-grad' : 'bg-white/40'
                       )}
                     />
@@ -245,27 +276,43 @@ export function Onboarding() {
             />
           )}
           {step === 2 && (
+            <div>
+              <h2 className="font-display text-3xl font-extrabold text-ink">
+                Your right to work in Australia
+              </h2>
+              <p className="text-ink-soft mt-1 mb-6">
+                Used to check each job's visa requirements. Stored in this browser and sent only
+                to your own JobRadar server.
+              </p>
+              <WorkRightsFields
+                value={prefs}
+                onChange={(v) => setPrefs((p) => ({ ...p, ...v }))}
+              />
+            </div>
+          )}
+          {step === 3 && (
             <StepResume
               file={resumeFile}
               onUpload={onResume}
               onClear={clearResume}
               parsing={parsingResume}
               extractedSkills={extractedSkills}
-              selectedSkills={prefs.keywords}
+              selectedSkills={prefs.resumeSkills}
+              error={resumeError}
               onToggleSkill={toggleSkill}
               onAddSkill={addSkill}
               onRemoveSkill={removeSkill}
             />
           )}
-          {step === 3 && (
+          {step === 4 && (
             <StepPreferences
               prefs={prefs}
               setPrefs={setPrefs}
               togglePrefList={togglePrefList}
             />
           )}
-          {step === 4 && (
-            <StepDone fullName={fullName} avatar={avatar} />
+          {step === 5 && (
+            <StepDone fullName={fullName} avatar={avatar} prefs={prefs} />
           )}
             </Card>
           </TiltCard>
@@ -410,6 +457,7 @@ interface StepResumeProps {
   parsing: boolean;
   extractedSkills: string[];
   selectedSkills: string[];
+  error: string;
   onToggleSkill: (skill: string) => void;
   onAddSkill: (skill: string) => void;
   onRemoveSkill: (skill: string) => void;
@@ -421,6 +469,7 @@ function StepResume({
   parsing,
   extractedSkills,
   selectedSkills,
+  error,
   onToggleSkill,
   onAddSkill,
   onRemoveSkill,
@@ -429,7 +478,7 @@ function StepResume({
     <div>
       <h2 className="font-display text-3xl font-extrabold text-ink">Upload your resume</h2>
       <p className="text-ink-soft mt-1">
-        We'll parse it to auto-extract skills and prefill your filters. PDF or DOCX up to 10MB.
+        We read the skills from your PDF (up to 10MB) and don't keep the file. Your match percentage is based on the skills you confirm below.
       </p>
 
       <label
@@ -438,7 +487,7 @@ function StepResume({
           file ? 'neu' : 'neu-inset hover:-translate-y-[1px]'
         )}
       >
-        <input type="file" accept=".pdf,.doc,.docx" onChange={onUpload} className="hidden" />
+        <input type="file" accept=".pdf" onChange={onUpload} className="hidden" />
         {file ? (
           <>
             <div className="h-16 w-16 grid place-items-center rounded-2xl bg-accent-grad text-white mb-4">
@@ -470,8 +519,13 @@ function StepResume({
         )}
       </label>
 
-      {file && (
-        <SkillsReview
+      {error && (
+        <p role="alert" className="mt-4 text-sm text-accent-rose">
+          {error}
+        </p>
+      )}
+
+      <SkillsReview
           parsing={parsing}
           extractedSkills={extractedSkills}
           selectedSkills={selectedSkills}
@@ -479,7 +533,6 @@ function StepResume({
           onAdd={onAddSkill}
           onRemove={onRemoveSkill}
         />
-      )}
 
       {!file && (
         <div className="mt-4 glass rounded-2xl p-4 text-sm text-ink-soft">
@@ -527,7 +580,7 @@ function SkillsReview({
     <div className="mt-6 neu rounded-3xl p-5">
       <div className="flex items-center justify-between mb-3">
         <div>
-          <div className="font-bold text-ink">Skills from your resume</div>
+          <div className="font-bold text-ink">Your skills</div>
           <div className="text-xs text-ink-mute mt-0.5">
             Tap a skill to toggle it. Add anything we missed.
           </div>
@@ -603,7 +656,7 @@ function SkillsReview({
       <div className="text-xs text-ink-mute mt-3">
         {extractedSkills.filter((s) => selectedSkills.includes(s)).length} of{' '}
         {extractedSkills.length} resume skill
-        {extractedSkills.length === 1 ? '' : 's'} added · also editable in Preferences.
+        {extractedSkills.length === 1 ? '' : 's'} selected · also editable in Preferences.
       </div>
     </div>
   );
@@ -668,7 +721,7 @@ function StepPreferences({ prefs, setPrefs, togglePrefList }: StepPreferencesPro
       {/* Roles */}
       <div className="mt-6">
         <span className="block text-xs font-semibold uppercase tracking-wider text-ink-mute mb-3">
-          Desired roles
+          Desired roles (optional; leave empty to see every match)
         </span>
         <div className="flex flex-wrap gap-2 mb-3">
           {POPULAR_ROLES.map((r) => (
@@ -687,20 +740,20 @@ function StepPreferences({ prefs, setPrefs, togglePrefList }: StepPreferencesPro
       {/* Keywords */}
       <div className="mt-6">
         <TagInput
-          label="Skills / keywords"
+          label="Keyword filter (optional)"
           values={prefs.keywords}
           onChange={(v) => setPrefs((p) => ({ ...p, keywords: v }))}
           placeholder="React, TypeScript, Figma…"
-          hint="Press Enter to add"
+          hint="Leave empty to see every match. Otherwise a job must mention at least one."
         />
       </div>
 
       {/* Salary range */}
       <div className="mt-6">
         <RangeSlider
-          label="Target salary (USD)"
-          min={40000}
-          max={400000}
+          label="Target salary (AUD)"
+          min={0}
+          max={SALARY_MAX}
           step={5000}
           valueMin={prefs.minSalary}
           valueMax={prefs.maxSalary}
@@ -709,30 +762,27 @@ function StepPreferences({ prefs, setPrefs, togglePrefList }: StepPreferencesPro
         />
       </div>
 
-      {/* Visa + relocate */}
-      <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="neu rounded-2xl p-4">
-          <Toggle
-            checked={prefs.visaSponsorship}
-            onChange={(v) => setPrefs((p) => ({ ...p, visaSponsorship: v }))}
-            label="Need visa sponsorship"
-            description="We'll only show roles that sponsor."
-          />
-        </div>
-        <div className="neu rounded-2xl p-4">
-          <Toggle
-            checked={prefs.willingToRelocate}
-            onChange={(v) => setPrefs((p) => ({ ...p, willingToRelocate: v }))}
-            label="Willing to relocate"
-            description="Open to moving for the right offer."
-          />
-        </div>
+      <div className="mt-6 neu rounded-2xl p-4">
+        <Toggle
+          checked={prefs.willingToRelocate}
+          onChange={(v) => setPrefs((p) => ({ ...p, willingToRelocate: v }))}
+          label="Willing to relocate"
+          description="Open to moving for the right offer."
+        />
       </div>
     </div>
   );
 }
 
-function StepDone({ fullName, avatar }: { fullName: string; avatar: string }) {
+function StepDone({
+  fullName,
+  avatar,
+  prefs,
+}: {
+  fullName: string;
+  avatar: string;
+  prefs: UserPreferences;
+}) {
   return (
     <div className="text-center max-w-md mx-auto py-6">
       <div className="text-7xl mb-4 animate-float inline-block">{avatar}</div>
@@ -740,13 +790,15 @@ function StepDone({ fullName, avatar }: { fullName: string; avatar: string }) {
         You're all set{fullName ? `, ${fullName.split(' ')[0]}` : ''}!
       </h2>
       <p className="mt-3 text-ink-soft leading-relaxed">
-        We've saved your preferences. Next, create your account so we can sync your job pipeline
-        across devices and start the automated scout.
+        Check your answers below. You can go back to change them, or edit them later in Settings.
       </p>
       <div className="mt-6 grid grid-cols-3 gap-3 text-left">
-        <Stat label="Sources" value="42+" />
-        <Stat label="Match" value="94%" />
-        <Stat label="Setup" value="Done" />
+        <Stat
+          label="Work rights"
+          value={WORK_RIGHTS.find((w) => w.value === prefs.workAuthorization)?.label ?? ''}
+        />
+        <Stat label="Cities" value={prefs.locations.join(', ')} />
+        <Stat label="Skills" value={String(prefs.resumeSkills.length)} />
       </div>
     </div>
   );

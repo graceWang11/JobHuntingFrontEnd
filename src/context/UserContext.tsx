@@ -1,36 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  DEFAULT_STATE,
+  ONBOARDING_VERSION,
+  parseState,
+  STORAGE_KEY,
+  type PersistedState,
+} from '../lib/userState';
 import type { UserPreferences, UserProfile } from '../lib/types';
-
-const STORAGE_KEY = 'driftr.user.v1';
-
-interface PersistedState {
-  profile: UserProfile | null;
-  preferences: UserPreferences;
-  isAuthenticated: boolean;
-  onboardingComplete: boolean;
-}
-
-export const DEFAULT_PREFERENCES: UserPreferences = {
-  jobTypes: ['remote', 'hybrid'],
-  locations: ['Adelaide', 'Melbourne'],
-  visaSponsorship: false,
-  workAuthorization: 'citizen',
-  experienceLevel: 'entry',
-  desiredRoles: ['Frontend Engineer'],
-  keywords: ['React', 'TypeScript', 'Design Systems'],
-  minSalary: 100000,
-  maxSalary: 200000,
-  willingToRelocate: false,
-  remoteOnly: false,
-  autoRefreshMinutes: 0,
-};
-
-const DEFAULT_STATE: PersistedState = {
-  profile: null,
-  preferences: DEFAULT_PREFERENCES,
-  isAuthenticated: false,
-  onboardingComplete: false,
-};
 
 interface UserContextValue extends PersistedState {
   setProfile: (p: UserProfile) => void;
@@ -44,18 +20,10 @@ interface UserContextValue extends PersistedState {
 const UserContext = createContext<UserContextValue | null>(null);
 
 function loadState(): PersistedState {
-  if (typeof window === 'undefined') return DEFAULT_STATE;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_STATE;
-    const parsed = JSON.parse(raw) as Partial<PersistedState>;
-    return {
-      ...DEFAULT_STATE,
-      ...parsed,
-      preferences: { ...DEFAULT_PREFERENCES, ...(parsed.preferences || {}) },
-    };
+    return parseState(localStorage.getItem(STORAGE_KEY));
   } catch {
-    return DEFAULT_STATE;
+    return DEFAULT_STATE; // storage blocked
   }
 }
 
@@ -73,7 +41,7 @@ export function UserProvider({ children }: { children: ReactNode }) {
       setPreferences: (next) =>
         setState((s) => ({ ...s, preferences: { ...s.preferences, ...next } })),
       setAuthenticated: (v) => setState((s) => ({ ...s, isAuthenticated: v })),
-      completeOnboarding: () => setState((s) => ({ ...s, onboardingComplete: true })),
+      completeOnboarding: () => setState((s) => ({ ...s, onboardingComplete: true, onboardingVersion: ONBOARDING_VERSION })),
       signOut: () => setState((s) => ({ ...s, isAuthenticated: false })),
       resetAll: () => setState(DEFAULT_STATE),
     }),

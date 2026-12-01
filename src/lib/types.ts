@@ -49,14 +49,24 @@ export interface UserProfile {
   };
 }
 
+export type WorkAuthorization =
+  | 'unspecified'
+  | 'citizen'
+  | 'permanent'
+  | 'graduate-485'
+  | 'student'
+  | 'visa-required';
+
 export interface UserPreferences {
   jobTypes: JobType[];
   locations: string[];
   visaSponsorship: boolean;
-  workAuthorization: 'citizen' | 'permanent' | 'visa-required' | 'student';
+  workAuthorization: WorkAuthorization;
+  visaExpiry?: string; // YYYY-MM-DD, temporary visas only
   experienceLevel: ExperienceLevel;
   desiredRoles: string[];
   keywords: string[];
+  resumeSkills: string[]; // confirmed by the user; basis of the match %
   minSalary: number;
   maxSalary: number;
   willingToRelocate: boolean;

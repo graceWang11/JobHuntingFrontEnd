@@ -41,7 +41,10 @@ import { LocationPicker } from '../components/ui/LocationPicker';
 import { Avatar } from '../components/ui/Avatar';
 import { useUser } from '../context/UserContext';
 import { POPULAR_LOCATIONS, POPULAR_ROLES } from '../data/locations';
-import { parseResumeSkills } from '../lib/resume';
+import { parseResumeSkills, resumeErrorMessage } from '../lib/resume';
+import { SALARY_MAX } from '../lib/userState';
+import { workRightsError } from '../lib/workRights';
+import { WorkRightsFields } from '../components/WorkRightsFields';
 import { connectGoogle, connectLinkedIn, disconnect } from '../lib/integrations';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
 import { cn } from '../lib/cn';
@@ -91,6 +94,7 @@ export function Settings() {
   const [resumeName, setResumeName] = useState<string | undefined>(profile?.resumeFileName);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
   const [extractedSkills, setExtractedSkills] = useState<string[]>([]);
+  const [resumeError, setResumeError] = useState('');
   const [parsing, setParsing] = useState(false);
   const [savedFlash, setSavedFlash] = useState(false);
   const [linkingProvider, setLinkingProvider] = useState<'google' | 'linkedin' | null>(null);
@@ -106,6 +110,10 @@ export function Settings() {
   };
 
   const save = () => {
+    if (workRightsError(prefs)) {
+      setSection('preferences');
+      return;
+    }
     setProfile({
       ...draft,
       avatarImage: draft.avatarImage,
@@ -155,6 +163,7 @@ export function Settings() {
     if (f) {
       setResumeName(f.name);
       setResumeFile(f);
+      setResumeError('');
     }
   };
 
@@ -173,12 +182,12 @@ export function Settings() {
         if (cancelled) return;
         setExtractedSkills(res.skills);
         setPrefs((p) => {
-          const mergedKeywords = Array.from(new Set([...p.keywords, ...res.skills]));
-          // Push merged keywords to context immediately so /jobs auto-refetches
-          // against the latest resume skills without waiting for a Save click.
-          setPreferences({ keywords: mergedKeywords });
-          return { ...p, keywords: mergedKeywords };
+          const resumeSkills = Array.from(new Set([...p.resumeSkills, ...res.skills]));
+          return { ...p, resumeSkills };
         });
+      })
+      .catch((e) => {
+        if (!cancelled) setResumeError(resumeErrorMessage(e));
       })
       .finally(() => {
         if (!cancelled) setParsing(false);
@@ -186,20 +195,20 @@ export function Settings() {
     return () => {
       cancelled = true;
     };
-  }, [resumeFile, setPreferences]);
+  }, [resumeFile]);
 
   const toggleKeyword = (skill: string) => {
     setPrefs((p) => ({
       ...p,
-      keywords: p.keywords.includes(skill)
-        ? p.keywords.filter((x) => x !== skill)
-        : [...p.keywords, skill],
+      resumeSkills: p.resumeSkills.includes(skill)
+        ? p.resumeSkills.filter((x) => x !== skill)
+        : [...p.resumeSkills, skill],
     }));
   };
 
   const removeExtracted = (skill: string) => {
     setExtractedSkills((s) => s.filter((x) => x !== skill));
-    setPrefs((p) => ({ ...p, keywords: p.keywords.filter((x) => x !== skill) }));
+    setPrefs((p) => ({ ...p, resumeSkills: p.resumeSkills.filter((x) => x !== skill) }));
   };
 
   return (
@@ -353,7 +362,7 @@ export function Settings() {
                 <label className="btn-neu cursor-pointer !py-2.5 !text-sm">
                   <input
                     type="file"
-                    accept=".pdf,.doc,.docx"
+                    accept=".pdf"
                     onChange={onResume}
                     className="hidden"
                   />
@@ -371,7 +380,7 @@ export function Settings() {
               <label className="mt-6 flex flex-col items-center justify-center text-center cursor-pointer rounded-3xl py-14 px-6 neu-inset hover:-translate-y-[1px] transition">
                 <input
                   type="file"
-                  accept=".pdf,.doc,.docx"
+                  accept=".pdf"
                   onChange={onResume}
                   className="hidden"
                 />
@@ -379,7 +388,7 @@ export function Settings() {
                   <Upload size={28} />
                 </div>
                 <div className="font-bold text-ink text-lg">Upload a resume</div>
-                <div className="text-sm text-ink-mute mt-1">PDF or DOCX, up to 10MB</div>
+                <div className="text-sm text-ink-mute mt-1">PDF, up to 10MB</div>
               </label>
             )}
 
@@ -391,7 +400,7 @@ export function Settings() {
                     <div>
                       <div className="font-bold text-ink">Skills detected</div>
                       <div className="text-xs text-ink-mute mt-0.5">
-                        Tap to add or remove from your job filters.
+                        Tap to add or remove from your resume match.
                       </div>
                     </div>
                   </div>
@@ -405,14 +414,14 @@ export function Settings() {
 
                 {!parsing && extractedSkills.length === 0 && (
                   <div className="text-sm text-ink-mute">
-                    No skills detected. You can still add them in Job preferences.
+                    {resumeError || 'No skills detected.'}
                   </div>
                 )}
 
                 {extractedSkills.length > 0 && (
                   <div className="flex flex-wrap gap-2">
                     {extractedSkills.map((s) => {
-                      const active = prefs.keywords.includes(s);
+                      const active = prefs.resumeSkills.includes(s);
                       return (
                         <span
                           key={s}
@@ -523,7 +532,7 @@ export function Settings() {
             {/* Keywords */}
             <div className="mt-6">
               <TagInput
-                label="Skills / keywords"
+                label="Keyword filter (optional)"
                 values={prefs.keywords}
                 onChange={(v) => setPrefs({ ...prefs, keywords: v })}
                 placeholder="Type a skill and press Enter"
@@ -533,9 +542,9 @@ export function Settings() {
             {/* Salary */}
             <div className="mt-6">
               <RangeSlider
-                label="Target salary (USD)"
-                min={40000}
-                max={400000}
+                label="Target salary (AUD)"
+                min={0}
+                max={SALARY_MAX}
                 step={5000}
                 valueMin={prefs.minSalary}
                 valueMax={prefs.maxSalary}
@@ -544,7 +553,31 @@ export function Settings() {
               />
             </div>
 
+            {/* Skills behind the match percentage */}
+            <div className="mt-6">
+              <TagInput
+                label="Resume skills"
+                values={prefs.resumeSkills}
+                onChange={(v) => setPrefs({ ...prefs, resumeSkills: v })}
+                hint="Your match percentage is calculated from these"
+              />
+            </div>
+
             {/* Visa */}
+            <div className="mt-6">
+              <span className="block text-xs font-semibold uppercase tracking-wider text-ink-mute mb-3">
+                Work rights
+              </span>
+              <WorkRightsFields
+                value={prefs}
+                onChange={(v) => setPrefs({ ...prefs, ...v })}
+              />
+              {workRightsError(prefs) && (
+                <p role="alert" className="mt-2 text-xs text-accent-rose">
+                  {workRightsError(prefs)}
+                </p>
+              )}
+            </div>
             <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className="neu rounded-2xl p-4">
                 <Toggle

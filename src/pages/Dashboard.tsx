@@ -61,7 +61,7 @@ export function Dashboard() {
     setLoadingMatches(true);
     fetchMatchedJobs({
       preferences,
-      resumeSkills: preferences.keywords,
+      resumeSkills: preferences.resumeSkills,
       limit: 4,
     })
       .then((jobs) => {

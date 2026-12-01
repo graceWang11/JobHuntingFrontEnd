@@ -1,29 +1,26 @@
-// Stub for resume skill extraction. Replace with a real backend call
-// (e.g. POST /api/resume/parse) once the parsing service is wired up.
-// Until then, this returns a small curated mock so the UI flow works
-// end-to-end and the user can review / edit before saving.
-
-const MOCK_SKILLS = [
-  'React',
-  'TypeScript',
-  'JavaScript',
-  'Node.js',
-  'GraphQL',
-  'REST APIs',
-  'Tailwind CSS',
-  'Figma',
-  'Jest',
-  'Playwright',
-  'CI/CD',
-  'PostgreSQL',
-];
+import { apiFetch, ApiError } from './apiFetch';
 
 export interface ParseResumeResult {
   skills: string[];
 }
 
-export async function parseResumeSkills(file: File): Promise<ParseResumeResult> {
-  void file;
-  await new Promise((r) => setTimeout(r, 600));
-  return { skills: MOCK_SKILLS };
+/** Skills already extracted from the resumes on the server. */
+export function fetchSavedSkills(): Promise<ParseResumeResult> {
+  return apiFetch<ParseResumeResult>('/api/resume/skills');
+}
+
+export function parseResumeSkills(file: File): Promise<ParseResumeResult> {
+  return apiFetch<ParseResumeResult>('/api/resume/skills', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/pdf' },
+    body: file,
+  });
+}
+
+export function resumeErrorMessage(e: unknown): string {
+  const status = e instanceof ApiError ? e.status : 0;
+  if (status === 413) return 'This file is larger than 10 MB.';
+  if (status === 415) return 'Please upload a PDF.';
+  if (status === 422) return 'We could not read any text in this PDF.';
+  return 'Could not reach the server. Add your skills manually below.';
 }
