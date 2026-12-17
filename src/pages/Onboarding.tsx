@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -9,7 +9,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Check,
-  Upload,
   Building2,
   Home,
   Plane,
@@ -34,8 +33,10 @@ import { useUser } from '../context/UserContext';
 import { DEFAULT_PREFERENCES, SALARY_MAX } from '../lib/userState';
 import { WORK_RIGHTS, workRightsError } from '../lib/workRights';
 import { WorkRightsFields } from '../components/WorkRightsFields';
+import { WorkExperience } from '../components/WorkExperience';
+import { ResumePathPicker, type ResumePath } from '../components/ResumePathPicker';
 import { POPULAR_LOCATIONS, POPULAR_ROLES } from '../data/locations';
-import { fetchSavedSkills, parseResumeSkills, resumeErrorMessage } from '../lib/resume';
+import { localResumeOnly, parseResumeSkills, resumeErrorMessage } from '../lib/resume';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
 import { cn } from '../lib/cn';
 
@@ -74,8 +75,11 @@ export function Onboarding() {
   const [dob, setDob] = useState(profile?.dob ?? '');
   const [avatar, setAvatar] = useState(profile?.avatar ?? '🦊');
 
+  const [resumePath, setResumePath] = useState<ResumePath | null>(null);
+  const [pdfRead, setPdfRead] = useState(false);
+  const parseSequence = useRef(0);
   const [resumeFile, setResumeFile] = useState<File | null>(null);
-  const [extractedSkills, setExtractedSkills] = useState<string[]>([]);
+  const [detectedSkills, setDetectedSkills] = useState<string[]>([]);
   const [resumeError, setResumeError] = useState('');
   const [parsingResume, setParsingResume] = useState(false);
 
@@ -87,68 +91,54 @@ export function Onboarding() {
   const canNext = useMemo(() => {
     if (step === 1) return fullName.trim().length > 1 && email.includes('@') && dob;
     if (step === 2) return workRightsError(prefs) === null;
-    if (step === 3) return prefs.resumeSkills.length > 0 && !parsingResume;
+    if (step === 3) return resumePath !== null && !parsingResume;
     if (step === 4) return prefs.jobTypes.length > 0 && prefs.locations.length > 0;
     return true;
-  }, [step, fullName, email, dob, prefs, parsingResume]);
-
-  // Start from the resumes already on the server; the user confirms or edits.
-  useEffect(() => {
-    let cancelled = false;
-    fetchSavedSkills()
-      .then(({ skills }) => {
-        if (cancelled) return;
-        setExtractedSkills((s) => Array.from(new Set([...s, ...skills])));
-        setPrefs((p) => ({
-          ...p,
-          resumeSkills: Array.from(new Set([...p.resumeSkills, ...skills])),
-        }));
-      })
-      .catch(() => undefined); // server offline: skills can be typed in
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  }, [step, fullName, email, dob, prefs, parsingResume, resumePath]);
 
   const next = () => setStep((s) => (Math.min(s + 1, totalSteps - 1) as Step));
   const back = () => setStep((s) => (Math.max(s - 1, 0) as Step));
 
+  const clearResume = () => {
+    ++parseSequence.current;
+    setResumeFile(null);
+    setPdfRead(false);
+    setDetectedSkills([]);
+    setResumeError('');
+    setParsingResume(false);
+  };
+
+  const changeResumePath = (choice: ResumePath) => {
+    if (choice === resumePath) return;
+    clearResume();
+    setResumePath(choice);
+  };
+
   const onResume = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (f) {
-      setResumeError('');
-      setResumeFile(f);
+    const file = e.target.files?.[0];
+    if (!file) return;
+    clearResume();
+    setResumeFile(file);
+  };
+
+  const readSelectedResume = async () => {
+    if (!resumeFile || parsingResume) return;
+    const seq = ++parseSequence.current;
+    setParsingResume(true);
+    setResumeError('');
+    setPdfRead(false);
+    setDetectedSkills([]);
+    try {
+      const result = await parseResumeSkills(resumeFile);
+      if (parseSequence.current !== seq) return;
+      setDetectedSkills(Array.from(new Set(result.skills)));
+      setPdfRead(true);
+    } catch (error) {
+      if (parseSequence.current === seq) setResumeError(resumeErrorMessage(error));
+    } finally {
+      if (parseSequence.current === seq) setParsingResume(false);
     }
   };
-
-  const clearResume = () => {
-    setResumeFile(null);
-    setResumeError('');
-  };
-
-  useEffect(() => {
-    if (!resumeFile) return;
-    let cancelled = false;
-    setParsingResume(true);
-    parseResumeSkills(resumeFile)
-      .then((res) => {
-        if (cancelled) return;
-        setExtractedSkills((s) => Array.from(new Set([...s, ...res.skills])));
-        setPrefs((p) => ({
-          ...p,
-          resumeSkills: Array.from(new Set([...p.resumeSkills, ...res.skills])),
-        }));
-      })
-      .catch((e) => {
-        if (!cancelled) setResumeError(resumeErrorMessage(e));
-      })
-      .finally(() => {
-        if (!cancelled) setParsingResume(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [resumeFile]);
 
   const toggleSkill = (skill: string) => {
     setPrefs((p) => ({
@@ -162,7 +152,6 @@ export function Onboarding() {
   const addSkill = (skill: string) => {
     const v = skill.trim();
     if (!v) return;
-    setExtractedSkills((s) => (s.includes(v) ? s : [...s, v]));
     setPrefs((p) => ({
       ...p,
       resumeSkills: p.resumeSkills.includes(v) ? p.resumeSkills : [...p.resumeSkills, v],
@@ -170,7 +159,7 @@ export function Onboarding() {
   };
 
   const removeSkill = (skill: string) => {
-    setExtractedSkills((s) => s.filter((x) => x !== skill));
+    setDetectedSkills((s) => s.filter((x) => x !== skill));
     setPrefs((p) => ({ ...p, resumeSkills: p.resumeSkills.filter((x) => x !== skill) }));
   };
 
@@ -180,13 +169,13 @@ export function Onboarding() {
       email,
       dob,
       avatar,
-      resumeFileName: resumeFile?.name,
-      resumeUploadedAt: resumeFile ? new Date().toISOString() : undefined,
+      resumeFileName: pdfRead ? resumeFile?.name : undefined,
+      resumeUploadedAt: pdfRead ? new Date().toISOString() : undefined,
       avatarImage: profile?.avatarImage,
       connections: profile?.connections,
       headline: prefs.desiredRoles[0] || 'Job seeker',
     });
-    setPreferences(prefs);
+    setPreferences(resumePath === 'later' ? { ...prefs, resumeSkills: [] } : prefs);
     completeOnboarding();
     setAuthenticated(true);
     navigate('/dashboard');
@@ -260,8 +249,8 @@ export function Onboarding() {
 
         {/* Step body */}
         <ParallaxLayer depth={16}>
-          <TiltCard max={3}>
-            <Card variant="glass-strong" className="!p-10 md:!p-14 min-h-[480px]">
+          <TiltCard max={step === 3 ? 0 : 3}>
+            <Card variant="glass-strong" className="!p-5 sm:!p-10 md:!p-14 min-h-[480px]">
           {step === 0 && <StepWelcome />}
           {step === 1 && (
             <StepAbout
@@ -291,18 +280,34 @@ export function Onboarding() {
             </div>
           )}
           {step === 3 && (
-            <StepResume
-              file={resumeFile}
-              onUpload={onResume}
-              onClear={clearResume}
-              parsing={parsingResume}
-              extractedSkills={extractedSkills}
-              selectedSkills={prefs.resumeSkills}
-              error={resumeError}
-              onToggleSkill={toggleSkill}
-              onAddSkill={addSkill}
-              onRemoveSkill={removeSkill}
-            />
+            <div className="min-w-0 space-y-6">
+              <ResumePathPicker value={resumePath} onChange={changeResumePath} />
+              {resumePath === 'upload' && (
+                <StepResume
+                  file={resumeFile}
+                  onUpload={onResume}
+                  onClear={clearResume}
+                  onRead={readSelectedResume}
+                  parsed={pdfRead}
+                  parsing={parsingResume}
+                  error={resumeError}
+                />
+              )}
+              {resumePath === 'experience' && <WorkExperience />}
+              {resumePath && resumePath !== 'later' && (
+                <SkillsReview
+                  parsing={parsingResume}
+                  extractedSkills={Array.from(new Set([...detectedSkills, ...prefs.resumeSkills]))}
+                  selectedSkills={prefs.resumeSkills}
+                  onToggle={toggleSkill}
+                  onAdd={addSkill}
+                  onRemove={removeSkill}
+                />
+              )}
+              {resumePath === 'later' && (
+                <p className="text-sm text-ink-soft">You can track applications now and add experience or skills later. We won&apos;t show a skills score until you add skills.</p>
+              )}
+            </div>
           )}
           {step === 4 && (
             <StepPreferences
@@ -312,7 +317,7 @@ export function Onboarding() {
             />
           )}
           {step === 5 && (
-            <StepDone fullName={fullName} avatar={avatar} prefs={prefs} />
+            <StepDone fullName={fullName} avatar={avatar} prefs={resumePath === 'later' ? { ...prefs, resumeSkills: [] } : prefs} />
           )}
             </Card>
           </TiltCard>
@@ -340,7 +345,7 @@ export function Onboarding() {
             </Button>
           ) : (
             <Button variant="primary" onClick={finish} rightIcon={<ArrowRight size={16} />}>
-              Create account & see matches
+              Finish setup
             </Button>
           )}
         </div>
@@ -359,13 +364,12 @@ function StepWelcome() {
         Welcome to <span className="text-grad">Driftr</span>
       </h1>
       <p className="mt-4 text-ink-soft leading-relaxed">
-        Your AI-powered job hunting companion. We'll set up your profile in under 60 seconds,
-        then quietly scout the right roles across the web — filtered exactly the way you want.
+        Set your job preferences, optionally add work experience, and track applications. The local preview works with saved job results, not live job-board searches.
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-8 text-left">
-        <Feature icon={<Briefcase size={18} />} title="Auto-discover" body="We crawl, you choose." />
+        <Feature icon={<Briefcase size={18} />} title="Search saved jobs" body="Choose the roles and locations you want." />
         <Feature icon={<SlidersHorizontal size={18} />} title="Tune anytime" body="Dynamic filters, your call." />
-        <Feature icon={<Sparkles size={18} />} title="Track it all" body="One pipeline, zero chaos." />
+        <Feature icon={<Sparkles size={18} />} title="Track it all" body="Update applications as you go." />
       </div>
     </div>
   );
@@ -454,92 +458,35 @@ interface StepResumeProps {
   file: File | null;
   onUpload: (e: ChangeEvent<HTMLInputElement>) => void;
   onClear: () => void;
+  onRead: () => void;
+  parsed: boolean;
   parsing: boolean;
-  extractedSkills: string[];
-  selectedSkills: string[];
   error: string;
-  onToggleSkill: (skill: string) => void;
-  onAddSkill: (skill: string) => void;
-  onRemoveSkill: (skill: string) => void;
 }
-function StepResume({
-  file,
-  onUpload,
-  onClear,
-  parsing,
-  extractedSkills,
-  selectedSkills,
-  error,
-  onToggleSkill,
-  onAddSkill,
-  onRemoveSkill,
-}: StepResumeProps) {
+
+function StepResume({ file, onUpload, onClear, onRead, parsed, parsing, error }: StepResumeProps) {
   return (
-    <div>
-      <h2 className="font-display text-3xl font-extrabold text-ink">Upload your resume</h2>
-      <p className="text-ink-soft mt-1">
-        We read the skills from your PDF (up to 10MB) and don't keep the file. Your match percentage is based on the skills you confirm below.
+    <div className="neu-inset min-w-0 space-y-3 rounded-2xl p-4">
+      <h2 className="font-display text-xl font-bold text-ink">Choose a PDF resume</h2>
+      <p className="text-sm text-ink-soft">
+        {localResumeOnly ? 'The helper on this computer reads the PDF only when you click Read PDF. The file is not kept.' : 'Your JobRadar server reads the PDF only when you click Read PDF.'}
+        {' '}Up to 10 MB. Skills from the PDF are suggestions until you select them below.
       </p>
-
-      <label
-        className={cn(
-          'mt-6 flex flex-col items-center justify-center text-center cursor-pointer rounded-3xl py-14 px-6 transition',
-          file ? 'neu' : 'neu-inset hover:-translate-y-[1px]'
-        )}
-      >
-        <input type="file" accept=".pdf" onChange={onUpload} className="hidden" />
-        {file ? (
-          <>
-            <div className="h-16 w-16 grid place-items-center rounded-2xl bg-accent-grad text-white mb-4">
-              <FileText size={28} />
-            </div>
-            <div className="font-bold text-ink text-lg">{file.name}</div>
-            <div className="text-sm text-ink-mute mt-1">
-              {(file.size / 1024).toFixed(1)} KB · uploaded just now
-            </div>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.preventDefault();
-                onClear();
-              }}
-              className="mt-4 text-sm font-semibold text-accent-rose hover:underline"
-            >
-              Replace file
-            </button>
-          </>
-        ) : (
-          <>
-            <div className="h-16 w-16 grid place-items-center rounded-2xl neu-sm text-accent-violet mb-4">
-              <Upload size={28} />
-            </div>
-            <div className="font-bold text-ink text-lg">Drop your resume here</div>
-            <div className="text-sm text-ink-mute mt-1">or click to browse files</div>
-          </>
-        )}
-      </label>
-
-      {error && (
-        <p role="alert" className="mt-4 text-sm text-accent-rose">
-          {error}
-        </p>
-      )}
-
-      <SkillsReview
-          parsing={parsing}
-          extractedSkills={extractedSkills}
-          selectedSkills={selectedSkills}
-          onToggle={onToggleSkill}
-          onAdd={onAddSkill}
-          onRemove={onRemoveSkill}
-        />
-
-      {!file && (
-        <div className="mt-4 glass rounded-2xl p-4 text-sm text-ink-soft">
-          <strong className="text-ink">Tip:</strong> You can always update your resume later from
-          Preferences. Skipping is fine — we'll use the filters you choose next.
+      {!file ? (
+        <label className="block text-sm font-semibold text-ink">
+          PDF resume
+          <input type="file" accept=".pdf,application/pdf" onChange={onUpload} className="mt-2 block w-full min-w-0 text-sm" />
+        </label>
+      ) : (
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <p className="min-w-0 break-all text-sm font-semibold text-ink">{file.name}</p>
+          <Button type="button" size="sm" onClick={onRead} disabled={parsing || parsed}>Read PDF</Button>
+          <Button type="button" variant="ghost" size="sm" onClick={onClear}>Remove PDF</Button>
         </div>
       )}
+      {parsing && <p role="status" className="text-sm text-ink-soft">Reading PDF…</p>}
+      {parsed && <p role="status" className="text-sm text-ink-soft">PDF read. Review the suggested skills below.</p>}
+      {error && <p role="alert" className="text-sm text-accent-rose">{error}</p>}
     </div>
   );
 }
@@ -582,7 +529,7 @@ function SkillsReview({
         <div>
           <div className="font-bold text-ink">Your skills</div>
           <div className="text-xs text-ink-mute mt-0.5">
-            Tap a skill to toggle it. Add anything we missed.
+            Select only skills you have. You can also add them yourself.
           </div>
         </div>
         {parsing && (
@@ -595,7 +542,7 @@ function SkillsReview({
 
       {!parsing && extractedSkills.length === 0 && (
         <div className="text-sm text-ink-mute">
-          No skills detected yet. Add them manually below.
+          No skills added yet. You can enter them now or continue without a score.
         </div>
       )}
 
@@ -614,6 +561,7 @@ function SkillsReview({
                 <button
                   type="button"
                   onClick={() => onToggle(s)}
+                  aria-pressed={active}
                   className="cursor-pointer"
                 >
                   {s}
@@ -721,7 +669,7 @@ function StepPreferences({ prefs, setPrefs, togglePrefList }: StepPreferencesPro
       {/* Roles */}
       <div className="mt-6">
         <span className="block text-xs font-semibold uppercase tracking-wider text-ink-mute mb-3">
-          Desired roles (optional; leave empty to see every match)
+          What kind of work are you looking for? (Optional)
         </span>
         <div className="flex flex-wrap gap-2 mb-3">
           {POPULAR_ROLES.map((r) => (
@@ -785,7 +733,7 @@ function StepDone({
 }) {
   return (
     <div className="text-center max-w-md mx-auto py-6">
-      <div className="text-7xl mb-4 animate-float inline-block">{avatar}</div>
+      <div className="text-7xl mb-4 inline-block">{avatar}</div>
       <h2 className="font-display text-3xl font-extrabold text-ink">
         You're all set{fullName ? `, ${fullName.split(' ')[0]}` : ''}!
       </h2>

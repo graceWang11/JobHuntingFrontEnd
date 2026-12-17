@@ -12,6 +12,22 @@ const NAV = [
   { to: '/settings', label: 'Preferences', icon: Settings },
 ];
 
+export function MobileNav({ open, onNavigate }: { open: boolean; onNavigate: () => void }) {
+  return (
+    <nav id="mobile-primary-navigation" aria-label="Mobile navigation" hidden={!open} className="glass mb-4 rounded-2xl p-2 lg:hidden">
+      <div className="grid min-w-0 grid-cols-2 gap-2">
+        {NAV.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} onClick={onNavigate} className={({ isActive }) =>
+            cn('flex min-w-0 items-center gap-2 rounded-xl px-2 py-3 text-sm font-semibold', isActive ? 'bg-accent-grad text-white' : 'text-ink-soft')}>
+            <Icon size={15} aria-hidden="true" className="shrink-0" />
+            <span>{label}</span>
+          </NavLink>
+        ))}
+      </div>
+    </nav>
+  );
+}
+
 export function Sidebar() {
   const { profile, signOut } = useUser();
 
@@ -56,12 +72,11 @@ export function Sidebar() {
       <div className="glass rounded-3xl p-5 mt-2">
         <div className="flex items-center gap-2 text-ink">
           <Sparkles size={18} className="text-accent-violet" />
-          <span className="font-bold">Driftr Pro</span>
+          <span className="font-bold">Local preview</span>
         </div>
         <p className="text-sm text-ink-soft mt-2 leading-relaxed">
-          Auto-apply, unlimited tracking, and AI cover letters.
+          Application tracking and draft tools run on this device. No payment is enabled.
         </p>
-        <button className="btn-primary w-full mt-4 !py-2.5 text-sm">Upgrade</button>
       </div>
 
       {/* Profile footer */}

@@ -4,9 +4,10 @@ import { useUser } from '../../context/UserContext';
 
 interface TopbarProps {
   onOpenMobileNav?: () => void;
+  mobileNavOpen?: boolean;
 }
 
-export function Topbar({ onOpenMobileNav }: TopbarProps) {
+export function Topbar({ onOpenMobileNav, mobileNavOpen = false }: TopbarProps) {
   const { profile } = useUser();
 
   const today = new Date().toLocaleDateString(undefined, {
@@ -18,6 +19,10 @@ export function Topbar({ onOpenMobileNav }: TopbarProps) {
   return (
     <header className="flex items-center gap-3 mb-8">
       <button
+        type="button"
+        aria-label="Toggle navigation"
+        aria-expanded={mobileNavOpen}
+        aria-controls="mobile-primary-navigation"
         onClick={onOpenMobileNav}
         className="lg:hidden h-11 w-11 grid place-items-center rounded-2xl neu-sm text-ink-soft"
       >

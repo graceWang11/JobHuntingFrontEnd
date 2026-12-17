@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import { Bookmark, Send, ListChecks, Loader2 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { SegmentedControl } from '../components/ui/SegmentedControl';
 import { ParallaxLayer } from '../components/ui/Parallax';
 import { useTrackedJobs } from '../context/TrackedJobsContext';
 import { JobRow } from './Jobs';
+import { LocalApplications } from '../components/LocalApplications';
 import type { ApplicationStatus } from '../lib/types';
 
 type Tab = 'saved' | 'applied' | 'pipeline';
@@ -23,6 +24,13 @@ export function Tracked() {
   const [tab, setTab] = useState<Tab>('saved');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash !== '#local-application-log') return;
+    const log = document.getElementById('local-application-log');
+    log?.focus({ preventScroll: true });
+    log?.scrollIntoView({ behavior: 'instant', block: 'start' });
+  }, [hash]);
 
   // Deep-link from a toast: /tracked?expand=<jobId>. Run after `tracked` has
   // a chance to populate so we can pick the right tab for the row's status.
@@ -109,6 +117,8 @@ export function Tracked() {
           }}
         />
       </div>
+
+      <LocalApplications />
 
       <div className="space-y-4">
         {!loading && visible.length === 0 && (

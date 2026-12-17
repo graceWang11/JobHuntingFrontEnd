@@ -40,7 +40,11 @@ import { Progress } from '../components/ui/Progress';
 import { TagInput } from '../components/ui/TagInput';
 import { useUser } from '../context/UserContext';
 import { useTrackedJobs } from '../context/TrackedJobsContext';
-import { fetchMatchedJobs } from '../lib/jobs';
+import { fetchMatchedJobsWithMeta } from '../lib/jobs';
+import { jobResultMessage, type JobResultSource } from '../lib/localOverview';
+import { ReviewJobAd } from '../components/ReviewJobAd';
+import { reviewJobAd, trackReviewedJob } from '../lib/jobAdReview';
+import { careerKeys, readLocal, type LocalExperience } from '../lib/localCareer';
 import { POPULAR_LOCATIONS } from '../data/locations';
 import type { ApplicationStatus, Job, JobType, TrackedJob } from '../lib/types';
 import { SALARY_MAX } from '../lib/userState';
@@ -68,9 +72,12 @@ export function Jobs() {
   const [query, setQuery] = useState('');
   const [sort, setSort] = useState<Sort>('match');
   const [showFilters, setShowFilters] = useState(true);
+  const [showAdReview, setShowAdReview] = useState(false);
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [loadingMatches, setLoadingMatches] = useState(false);
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<Date | null>(null);
+  const [loadingMatches, setLoadingMatches] = useState(true);
+  const [source, setSource] = useState<JobResultSource | null>(null);
+  const [lastRun, setLastRun] = useState<string | null>(null);
+  const resultMessage = source ? jobResultMessage(source, lastRun) : null;
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   // Sequence-tracked loader so a slow in-flight fetch can't overwrite the
@@ -80,15 +87,21 @@ export function Jobs() {
     (refresh: boolean) => {
       const seq = ++requestSeqRef.current;
       setLoadingMatches(true);
-      return fetchMatchedJobs(
+      return fetchMatchedJobsWithMeta(
         { preferences, resumeSkills: preferences.resumeSkills },
         { refresh },
       )
         .then((next) => {
-          if (requestSeqRef.current === seq) {
-            setJobs(next);
-            setLastRefreshedAt(new Date());
-          }
+          if (requestSeqRef.current !== seq) return;
+          setJobs(next.jobs);
+          setSource(next.source);
+          setLastRun(next.lastSuccessfulRun);
+        })
+        .catch(() => {
+          if (requestSeqRef.current !== seq) return;
+          setJobs([]);
+          setSource('unavailable');
+          setLastRun(null);
         })
         .finally(() => {
           if (requestSeqRef.current === seq) setLoadingMatches(false);
@@ -177,11 +190,12 @@ export function Jobs() {
   };
 
   // Jobs whose JD is too thin to score are listed apart, never ranked by a fake %.
+  const browsingWithoutSkills = source === 'saved' && preferences.resumeSkills.length === 0;
   const groups = [
     { title: 'Resume matches', hint: '', jobs: filtered.filter((j) => j.matchStatus !== 'insufficient') },
     {
-      title: 'Not enough detail to score',
-      hint: 'These listings name fewer than three skills we recognise. Check them manually.',
+      title: browsingWithoutSkills ? 'Browse without a skills score' : 'Not enough detail to score',
+      hint: browsingWithoutSkills ? 'These are saved jobs for your filters, not resume matches. Add your skills in Preferences when you are ready.' : 'These listings do not have enough information to score. Check them manually.',
       jobs: filtered.filter((j) => j.matchStatus === 'insufficient'),
     },
   ].filter((g) => g.jobs.length > 0);
@@ -200,15 +214,10 @@ export function Jobs() {
               </span>
             ) : (
               <>
-                <span className="font-bold text-grad">
-                  {filtered.filter((j) => j.matchStatus !== 'insufficient').length}
-                </span>{' '}
-                resume matches
-                {lastRefreshedAt && (
-                  <span className="ml-2 text-ink-mute/80">
-                    · updated {formatRefreshed(lastRefreshedAt)}
-                  </span>
-                )}
+                {source === 'saved' || source === 'samples' ? (
+                  <span><strong className="text-grad">{browsingWithoutSkills ? filtered.length : filtered.filter((j) => j.matchStatus !== 'insufficient').length}</strong> {browsingWithoutSkills ? 'saved jobs' : 'resume matches'}</span>
+                ) : null}
+                {resultMessage && <span className="ml-2 font-semibold">{resultMessage.label}</span>}
                 {preferences.autoRefreshMinutes > 0 && (
                   <span className="ml-2 text-ink-mute/80">
                     · auto-refresh every {preferences.autoRefreshMinutes}m
@@ -217,9 +226,10 @@ export function Jobs() {
               </>
             )}
           </p>
+          {resultMessage && <p role="status" className="text-sm text-ink-mute">{resultMessage.detail}</p>}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <div className="neu-inset rounded-2xl p-1.5 flex gap-1">
             {(['match', 'newest', 'salary'] as Sort[]).map((s) => (
               <button
@@ -248,7 +258,7 @@ export function Jobs() {
             onClick={() => loadJobs(true)}
             disabled={loadingMatches}
           >
-            Refresh
+            {source === 'unavailable' ? 'Retry' : 'Recheck matches'}
           </Button>
           <Button
             variant="neu"
@@ -277,6 +287,21 @@ export function Jobs() {
           onChange={(e) => setQuery(e.target.value)}
           className="input-neu pl-12"
         />
+      </div>
+
+      <div className="space-y-3">
+        <div className="glass flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-2xl p-4">
+          <p className="text-sm text-ink-soft">Already found a role? Compare the ad with your skills and saved experience.</p>
+          <Button type="button" variant="glass" aria-expanded={showAdReview} onClick={() => setShowAdReview((open) => !open)}>
+            {showAdReview ? 'Close job ad review' : 'Paste a job ad'}
+          </Button>
+        </div>
+        {showAdReview && (
+          <ReviewJobAd
+            onReview={(draft) => reviewJobAd(draft, preferences.resumeSkills, readLocal<LocalExperience>(careerKeys.experiences))}
+            onTrack={trackReviewedJob}
+          />
+        )}
       </div>
 
       {/* Filters panel */}
@@ -375,15 +400,15 @@ export function Jobs() {
           <Card variant="glass" className="text-center py-14">
             <Loader2 size={32} className="animate-spin mx-auto text-accent-violet" />
             <h3 className="font-display font-bold text-xl text-ink mt-3">Matching jobs…</h3>
-            <p className="text-ink-mute mt-1">Pulling fresh listings from your scout.</p>
+            <p className="text-ink-mute mt-1">Checking available results. No recruitment websites are contacted.</p>
           </Card>
         )}
         {!loadingMatches && filtered.length === 0 && (
           <Card variant="glass" className="text-center py-14">
             <div className="text-5xl mb-3">🪺</div>
-            <h3 className="font-display font-bold text-xl text-ink">No matches</h3>
+            <h3 className="font-display font-bold text-xl text-ink">{source === 'unavailable' || source === 'no_snapshot' ? resultMessage?.label : 'No matches'}</h3>
             <p className="text-ink-mute mt-1">
-              Loosen your filters or remove a keyword to expand the search.
+              {source === 'unavailable' || source === 'no_snapshot' ? resultMessage?.detail : 'Loosen your filters or remove a keyword to expand the search.'}
             </p>
           </Card>
         )}
@@ -600,7 +625,7 @@ export function JobRow({
             )}
           </div>
 
-          <div className="flex items-center gap-2 mt-4">
+          <div className="flex flex-wrap items-center gap-2 mt-4">
             <Button
               size="sm"
               variant={applied ? 'glass' : 'primary'}
@@ -649,7 +674,7 @@ export function JobRow({
             )}
 
             <div
-              className="relative ml-2"
+              className="relative sm:ml-2"
               onClick={(e) => e.stopPropagation()}
             >
               <select
@@ -681,7 +706,7 @@ export function JobRow({
                 e.stopPropagation();
                 if (status) onSetStatus(null);
               }}
-              className="ml-auto h-9 w-9 grid place-items-center rounded-xl neu-sm text-ink-mute hover:text-accent-rose"
+              className="sm:ml-auto h-9 w-9 shrink-0 grid place-items-center rounded-xl neu-sm text-ink-mute hover:text-accent-rose"
               title={status ? 'Untrack' : 'Dismiss'}
             >
               <X size={14} />
@@ -777,7 +802,7 @@ function JobDetail({ job }: { job: Job }) {
         <div className="text-xs font-semibold uppercase tracking-wider text-ink-mute">Match</div>
         <div className="flex items-center justify-between mt-1">
           <div className="font-display text-3xl font-extrabold text-grad">
-            {job.matchStatus === 'insufficient' ? 'Not enough detail' : `${job.matchScore}%`}
+            {job.matchStatus === 'insufficient' ? 'Not scored' : `${job.matchScore}%`}
           </div>
           <Sparkles size={20} className="text-accent-violet" />
         </div>
@@ -1040,17 +1065,6 @@ function fromLocalDateTimeInput(value: string): string | null {
   // time. toISOString() converts to UTC with a Z suffix.
   const d = new Date(value);
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
-}
-
-function formatRefreshed(d: Date): string {
-  const diff = Math.floor((Date.now() - d.getTime()) / 1000);
-  if (diff < 5) return 'just now';
-  if (diff < 60) return `${diff}s ago`;
-  const m = Math.floor(diff / 60);
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return d.toLocaleString();
 }
 
 function timeAgo(iso: string): string {

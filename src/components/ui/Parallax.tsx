@@ -1,6 +1,4 @@
 import type { CSSProperties, HTMLAttributes, ReactNode } from 'react';
-import { useParallaxStyle, useTilt } from '../../lib/useParallax';
-import { cn } from '../../lib/cn';
 
 interface ParallaxLayerProps extends HTMLAttributes<HTMLDivElement> {
   depth?: number;
@@ -9,24 +7,12 @@ interface ParallaxLayerProps extends HTMLAttributes<HTMLDivElement> {
   style?: CSSProperties;
 }
 
-/**
- * Translates with global mouse position. Negative depth moves opposite to pointer (background feel).
- * Pass depth ~4-10 for foreground cards, 20-40 for hero blobs.
- */
-export function ParallaxLayer({
-  depth = 10,
-  rotate = 0,
-  className,
-  style,
-  children,
-  ...rest
-}: ParallaxLayerProps) {
-  const pStyle = useParallaxStyle({ depth, rotate });
-  return (
-    <div className={className} style={{ ...pStyle, ...style }} {...rest}>
-      {children}
-    </div>
-  );
+/** Keep the legacy placement props for callers; cards now stay still. */
+export function ParallaxLayer(props: ParallaxLayerProps) {
+  const dom = { ...props };
+  delete dom.depth;
+  delete dom.rotate;
+  return <div {...dom} />;
 }
 
 interface TiltCardProps extends HTMLAttributes<HTMLDivElement> {
@@ -34,33 +20,24 @@ interface TiltCardProps extends HTMLAttributes<HTMLDivElement> {
   children?: ReactNode;
 }
 
-/**
- * 3D tilt that responds to pointer inside the card itself.
- */
-export function TiltCard({ max = 6, className, children, ...rest }: TiltCardProps) {
-  const { ref, style } = useTilt({ max });
-  return (
-    <div ref={ref} style={style} className={cn('transform-gpu', className)} {...rest}>
-      {children}
-    </div>
-  );
+/** Static card wrapper: pointer position does not move or tilt content. */
+export function TiltCard(props: TiltCardProps) {
+  const dom = { ...props };
+  delete dom.max;
+  return <div {...dom} />;
 }
 
 /**
- * Layered animated aurora background using the parallax pointer.
+ * Static ambient background.
  */
 export function ParallaxAurora() {
-  const a = useParallaxStyle({ depth: 32 });
-  const b = useParallaxStyle({ depth: 50 });
-  const c = useParallaxStyle({ depth: 18 });
   return (
-    <div className="pointer-events-none absolute inset-0 overflow-hidden -z-10">
+    <div className="jr-static-aurora pointer-events-none absolute inset-0 overflow-hidden -z-10" aria-hidden="true">
       <div
         className="absolute -top-32 -left-32 h-[520px] w-[520px] rounded-full opacity-70"
         style={{
           background: 'radial-gradient(circle, rgba(124,92,255,0.55), transparent 60%)',
           filter: 'blur(60px)',
-          ...a,
         }}
       />
       <div
@@ -68,7 +45,6 @@ export function ParallaxAurora() {
         style={{
           background: 'radial-gradient(circle, rgba(255,110,199,0.5), transparent 60%)',
           filter: 'blur(70px)',
-          ...b,
         }}
       />
       <div
@@ -76,7 +52,6 @@ export function ParallaxAurora() {
         style={{
           background: 'radial-gradient(circle, rgba(92,200,255,0.5), transparent 60%)',
           filter: 'blur(70px)',
-          ...c,
         }}
       />
       <div
@@ -84,7 +59,6 @@ export function ParallaxAurora() {
         style={{
           background: 'radial-gradient(circle, rgba(255,184,108,0.45), transparent 60%)',
           filter: 'blur(60px)',
-          ...a,
         }}
       />
     </div>

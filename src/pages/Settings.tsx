@@ -41,10 +41,12 @@ import { LocationPicker } from '../components/ui/LocationPicker';
 import { Avatar } from '../components/ui/Avatar';
 import { useUser } from '../context/UserContext';
 import { POPULAR_LOCATIONS, POPULAR_ROLES } from '../data/locations';
-import { parseResumeSkills, resumeErrorMessage } from '../lib/resume';
+import { localResumeOnly, parseResumeSkills, resumeErrorMessage } from '../lib/resume';
 import { SALARY_MAX } from '../lib/userState';
 import { workRightsError } from '../lib/workRights';
 import { WorkRightsFields } from '../components/WorkRightsFields';
+import { WorkExperience } from '../components/WorkExperience';
+import { LocalResumeLibrary } from '../components/LocalResumeLibrary';
 import { connectGoogle, connectLinkedIn, disconnect } from '../lib/integrations';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
 import { cn } from '../lib/cn';
@@ -52,6 +54,8 @@ import { cn } from '../lib/cn';
 const SECTIONS = [
   { id: 'profile', label: 'Profile', icon: UserIcon },
   { id: 'resume', label: 'Resume', icon: FileText },
+  { id: 'experience', label: 'Work experience', icon: FileText },
+  { id: 'resumeVersions', label: 'Résumé versions', icon: FileText },
   { id: 'preferences', label: 'Job preferences', icon: SlidersHorizontal },
   { id: 'connections', label: 'Connections', icon: Link2 },
 ] as const;
@@ -387,7 +391,7 @@ export function Settings() {
                 <div className="h-16 w-16 grid place-items-center rounded-2xl neu-sm text-accent-violet mb-4">
                   <Upload size={28} />
                 </div>
-                <div className="font-bold text-ink text-lg">Upload a resume</div>
+                <div className="font-bold text-ink text-lg">{localResumeOnly ? 'Read a resume on this computer' : 'Upload a resume'}</div>
                 <div className="text-sm text-ink-mute mt-1">PDF, up to 10MB</div>
               </label>
             )}
@@ -615,6 +619,10 @@ export function Settings() {
           </ParallaxLayer>
         )}
 
+        {section === 'experience' && <Card className="!p-3 sm:!p-8"><WorkExperience /></Card>}
+
+        {section === 'resumeVersions' && <Card className="!p-8"><LocalResumeLibrary name={profile?.fullName ?? ''} /></Card>}
+
         {/* Connections */}
         {section === 'connections' && (
           <ParallaxLayer depth={12}>
@@ -657,6 +665,7 @@ export function Settings() {
         )}
 
         {/* Save bar */}
+        {section !== 'experience' && section !== 'resumeVersions' && (
         <div className="glass-strong rounded-3xl p-5 flex items-center justify-between sticky bottom-6">
           <div className="text-sm text-ink-soft">
             Changes are local until you save. They'll sync once your backend is connected.
@@ -669,6 +678,7 @@ export function Settings() {
             {savedFlash ? 'Saved' : 'Save changes'}
           </Button>
         </div>
+        )}
       </div>
     </div>
   );

@@ -87,6 +87,8 @@ export function Login() {
               : 'Sync your preferences and start auto-tracking.'}
           </p>
 
+          {import.meta.env.VITE_LOCAL_ONLY === 'true' && <p role="note" className="mt-4 text-sm text-ink-soft">Local preview: this is not account authentication. Do not enter a real password.</p>}
+
           {/* Mode switcher */}
           <div className="mt-6 neu-inset rounded-2xl p-1.5 grid grid-cols-2 gap-1">
             {(['signin', 'signup'] as Mode[]).map((m) => (

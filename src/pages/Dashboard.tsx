@@ -1,16 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  TrendingUp,
-  Briefcase,
-  CalendarCheck,
-  Trophy,
   ArrowUpRight,
-  Sparkles,
-  Bot,
-  Clock,
-  CheckCircle2,
-  Circle,
   Loader2,
   Mail,
   Inbox,
@@ -20,52 +11,90 @@ import {
 } from 'lucide-react';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
-import { Progress } from '../components/ui/Progress';
+import ApplicationProgress from '../components/ApplicationProgress';
+import { envFlag } from '../lib/apiFetch';
 import { Chip } from '../components/ui/Chip';
 import { ParallaxLayer, TiltCard } from '../components/ui/Parallax';
 import { useUser } from '../context/UserContext';
 import { useTrackedJobs } from '../context/TrackedJobsContext';
-import { fetchMatchedJobs } from '../lib/jobs';
+import { fetchMatchedJobsWithMeta } from '../lib/jobs';
+import { careerChange, careerKeys, readLocal, type LocalApplication } from '../lib/localCareer';
+import { jobResultMessage, mergeApplications, type JobResultSource } from '../lib/localOverview';
 import { useEmailFeed } from '../lib/useEmailFeed';
-import { cn } from '../lib/cn';
-import type { ApplicationStatus, Job } from '../lib/types';
+import type { Job } from '../lib/types';
 import type { EmailStatus } from '../lib/email';
 
 export function Dashboard() {
   const { preferences } = useUser();
   const { tracked } = useTrackedJobs();
 
-  const applied = tracked.filter((t) => t.status !== 'saved').length;
-  const interviews = tracked.filter((t) => t.status === 'interview').length;
-  const offers = tracked.filter((t) => t.status === 'offer').length;
-  const responseRate = applied
-    ? Math.round(
-        (tracked.filter((t) => ['screening', 'interview', 'offer'].includes(t.status)).length / applied) * 100,
-      )
-    : 0;
-
-  const weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  const appliedThisWeek = tracked.filter(
-    (t) => t.status !== 'saved' && +new Date(t.updatedAt) >= weekAgo,
-  ).length;
-  const latestOffer = tracked
-    .filter((t) => t.status === 'offer')
-    .sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt))[0];
+  const readApplications = () => {
+    try { return { rows: readLocal<LocalApplication>(careerKeys.applications), available: true }; }
+    catch { return { rows: [], available: false }; }
+  };
+  const [localLog, setLocalLog] = useState(readApplications);
+  useEffect(() => {
+    const update = () => setLocalLog(readApplications());
+    window.addEventListener(careerChange, update);
+    window.addEventListener('storage', update);
+    return () => {
+      window.removeEventListener(careerChange, update);
+      window.removeEventListener('storage', update);
+    };
+  }, []);
+  const local = localLog.rows.filter((row) => typeof row.status === 'string').map((row) => ({
+    url: row.url, title: row.title, updatedAt: row.updatedAt, id: 'local-' + row.id, status: row.status.toLowerCase(), company: 'Local log', icon: '•',
+  }));
+  const tracker = tracked.map((t) => ({
+    id: 'tracked-' + t.jobId, url: t.job.url ?? '', status: t.status, updatedAt: t.updatedAt,
+    company: t.job.company, icon: t.job.companyEmoji, title: t.job.title,
+  }));
+  const merged = mergeApplications(local, tracker);
+  const stages = [
+    { key: 'planning', label: 'Saved / preparing', statuses: ['saved', 'interested', 'preparing'] },
+    { key: 'applied', label: 'Applied', statuses: ['applied'] },
+    { key: 'screening', label: 'Screening', statuses: ['screening'] },
+    { key: 'interview', label: 'Interview', statuses: ['interview'] },
+    { key: 'offer', label: 'Offer', statuses: ['offer'] },
+    { key: 'rejected', label: 'Rejected', statuses: ['rejected'] },
+    { key: 'withdrawn', label: 'Withdrawn', statuses: ['withdrawn'] },
+  ];
+  const counts = stages.map((stage) => ({
+    key: stage.key, label: stage.label,
+    count: merged.filter((row) => stage.statuses.includes(row.status)).length,
+  }));
+  const mostRecent = merged.filter((row) => Number.isFinite(Date.parse(row.updatedAt)))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))[0];
+  const latest = mostRecent ? {
+    title: mostRecent.title, updatedAt: mostRecent.updatedAt,
+    status: mostRecent.status.charAt(0).toUpperCase() + mostRecent.status.slice(1),
+  } : undefined;
 
   const [recent, setRecent] = useState<Job[]>([]);
-  const [loadingMatches, setLoadingMatches] = useState(false);
-  const { status: emailStatus, loading: emailLoading } = useEmailFeed();
+  const [loadingMatches, setLoadingMatches] = useState(true);
+  const [source, setSource] = useState<JobResultSource | null>(null);
+  const [lastRun, setLastRun] = useState<string | null>(null);
+  const showEmailActivity = envFlag('VITE_USE_REAL_EMAIL');
 
   useEffect(() => {
     let cancelled = false;
     setLoadingMatches(true);
-    fetchMatchedJobs({
+    fetchMatchedJobsWithMeta({
       preferences,
       resumeSkills: preferences.resumeSkills,
       limit: 4,
     })
-      .then((jobs) => {
-        if (!cancelled) setRecent(jobs);
+      .then((result) => {
+        if (cancelled) return;
+        setRecent(result.jobs);
+        setSource(result.source);
+        setLastRun(result.lastSuccessfulRun);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRecent([]);
+        setSource('unavailable');
+        setLastRun(null);
       })
       .finally(() => {
         if (!cancelled) setLoadingMatches(false);
@@ -75,155 +104,18 @@ export function Dashboard() {
     };
   }, [preferences]);
 
-  const PIPELINE: { key: ApplicationStatus; label: string; tone: 'mint' | 'sky' | 'peach' | 'pink' | 'grad' }[] = [
-    { key: 'saved', label: 'Saved', tone: 'sky' },
-    { key: 'applied', label: 'Applied', tone: 'grad' },
-    { key: 'screening', label: 'Screening', tone: 'pink' },
-    { key: 'interview', label: 'Interview', tone: 'peach' },
-    { key: 'offer', label: 'Offer', tone: 'mint' },
-  ];
-
   return (
     <div className="space-y-12" style={{ perspective: '1200px' }}>
-      {/* Stats row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <ParallaxLayer depth={6}>
-          <TiltCard max={5}>
-            <StatCard
-              icon={<Briefcase size={22} />}
-              label="Applications"
-              value={String(applied)}
-              delta={appliedThisWeek > 0 ? `+${appliedThisWeek} this week` : undefined}
-              tone="grad"
-            />
-          </TiltCard>
-        </ParallaxLayer>
-        <ParallaxLayer depth={9}>
-          <TiltCard max={5}>
-            <StatCard
-              icon={<CalendarCheck size={22} />}
-              label="Interviews"
-              value={String(interviews)}
-              tone="pink"
-            />
-          </TiltCard>
-        </ParallaxLayer>
-        <ParallaxLayer depth={12}>
-          <TiltCard max={5}>
-            <StatCard
-              icon={<Trophy size={22} />}
-              label="Offers"
-              value={String(offers)}
-              delta={latestOffer ? `🎉 ${latestOffer.job.company}` : undefined}
-              tone="peach"
-            />
-          </TiltCard>
-        </ParallaxLayer>
-        <ParallaxLayer depth={15}>
-          <TiltCard max={5}>
-            <StatCard
-              icon={<TrendingUp size={22} />}
-              label="Response rate"
-              value={`${responseRate}%`}
-              tone="mint"
-            />
-          </TiltCard>
-        </ParallaxLayer>
-      </div>
+      {!localLog.available && <p role="alert">The local application log could not be read. These totals may be incomplete.</p>}
+      <ApplicationProgress stages={counts} total={merged.length} latest={latest}>
+        <Link to="/tracked#local-application-log" className="bg-accent-grad rounded-xl px-4 py-2.5 text-sm font-semibold text-white focus-visible:outline focus-visible:outline-2">
+          {merged.length ? 'Update an application' : 'Add or import applications'}
+        </Link>
+      </ApplicationProgress>
 
-      {/* Main grid */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-        {/* Pipeline */}
-        <ParallaxLayer depth={5} className="xl:col-span-2">
-          <Card className="!p-8">
-            <div className="flex items-center justify-between mb-7">
-              <div>
-                <h2 className="font-display text-2xl font-bold text-ink">Your pipeline</h2>
-                <p className="text-sm text-ink-mute mt-1">Snapshot of where every application stands.</p>
-              </div>
-              <Link to="/jobs">
-                <Button variant="glass" size="sm" rightIcon={<ArrowUpRight size={14} />}>
-                  View all
-                </Button>
-              </Link>
-            </div>
-
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-              {PIPELINE.map(({ key, label, tone }, i) => {
-                const items = tracked.filter((t) => t.status === key);
-                return (
-                  <ParallaxLayer key={key} depth={8 + i * 2}>
-                    <div className="neu-inset rounded-2xl p-4">
-                      <div className="flex items-center justify-between mb-3">
-                        <div className="text-xs font-bold uppercase tracking-wider text-ink-soft">
-                          {label}
-                        </div>
-                        <div className="text-xs font-bold text-ink">{items.length}</div>
-                      </div>
-                      <Progress value={Math.min(100, items.length * 25)} tone={tone} />
-                      <div className="mt-4 space-y-2">
-                        {items.slice(0, 2).map((t) => (
-                          <div key={t.jobId} className="glass rounded-xl p-2.5 text-xs">
-                            <div className="flex items-center gap-1.5">
-                              <span>{t.job.companyEmoji || '💼'}</span>
-                              <span className="font-semibold text-ink truncate">{t.job.company}</span>
-                            </div>
-                            <div className="text-ink-mute truncate mt-0.5">{t.job.title}</div>
-                          </div>
-                        ))}
-                        {items.length === 0 && (
-                          <div className="text-xs text-ink-mute italic">empty</div>
-                        )}
-                      </div>
-                    </div>
-                  </ParallaxLayer>
-                );
-              })}
-            </div>
-          </Card>
-        </ParallaxLayer>
-
-        {/* Automation status */}
-        <ParallaxLayer depth={14}>
-          <TiltCard max={4}>
-            <Card variant="glass-strong" className="!p-8">
-              <div className="flex items-center gap-3 mb-6">
-                <div className="h-12 w-12 grid place-items-center rounded-2xl bg-accent-grad text-white shadow-[0_8px_24px_rgba(124,92,255,0.45)]">
-                  <Bot size={20} />
-                </div>
-                <div>
-                  <h2 className="font-display text-lg font-bold text-ink">Auto-scout</h2>
-                  <p className="text-xs text-ink-mute">Background agent running</p>
-                </div>
-                <span className="ml-auto inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-                  LIVE
-                </span>
-              </div>
-
-              <div className="space-y-4">
-                <Row icon={<CheckCircle2 size={16} className="text-emerald-500" />} label="LinkedIn" value="48 new" />
-                <Row icon={<CheckCircle2 size={16} className="text-emerald-500" />} label="Wellfound" value="12 new" />
-                <Row icon={<CheckCircle2 size={16} className="text-emerald-500" />} label="Greenhouse boards" value="27 new" />
-                <Row icon={<Clock size={16} className="text-accent-violet" />} label="Lever (in queue)" value="—" />
-                <Row icon={<Circle size={16} className="text-ink-mute" />} label="Indeed" value="paused" />
-              </div>
-
-              <div className="mt-7 glass rounded-2xl p-4">
-                <div className="flex items-center gap-2 text-xs text-ink-soft font-semibold">
-                  <Sparkles size={14} className="text-accent-violet" />
-                  Next sweep in 14 min
-                </div>
-              </div>
-            </Card>
-          </TiltCard>
-        </ParallaxLayer>
-      </div>
-
-      {/* Inbox & outreach */}
-      <ParallaxLayer depth={8}>
-        <EmailActivity status={emailStatus} loading={emailLoading} />
-      </ParallaxLayer>
+      {showEmailActivity && (
+        <ParallaxLayer depth={8}><ConnectedEmailActivity /></ParallaxLayer>
+      )}
 
       {/* Recent + filter snapshot */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
@@ -231,7 +123,7 @@ export function Dashboard() {
           <Card className="!p-8">
             <div className="flex items-center justify-between mb-7">
               <div>
-                <h2 className="font-display text-2xl font-bold text-ink">Fresh from your scout</h2>
+                <h2 className="font-display text-2xl font-bold text-ink">Job matches</h2>
                 <p className="text-sm text-ink-mute mt-1">
                   {loadingMatches ? (
                     <span className="inline-flex items-center gap-2">
@@ -239,7 +131,7 @@ export function Dashboard() {
                       Matching against your resume…
                     </span>
                   ) : (
-                    'Top picks matching your filters'
+                    source ? jobResultMessage(source, lastRun).detail : 'Checking local results…'
                   )}
                 </p>
               </div>
@@ -286,7 +178,7 @@ export function Dashboard() {
             <Card className="!p-8">
               <h2 className="font-display text-2xl font-bold text-ink">Active filters</h2>
               <p className="text-sm text-ink-mute mt-1">
-                What your auto-scout is hunting for.
+                Filters used when matching available job results.
               </p>
 
               <div className="mt-6 space-y-5">
@@ -344,59 +236,10 @@ export function Dashboard() {
   );
 }
 
-function StatCard({
-  icon,
-  label,
-  value,
-  delta,
-  tone,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: string;
-  delta?: string;
-  tone: 'grad' | 'mint' | 'pink' | 'peach';
-}) {
-  const grad = {
-    grad: 'bg-accent-grad',
-    mint: 'bg-gradient-to-br from-accent-mint to-accent-sky',
-    pink: 'bg-gradient-to-br from-accent-pink to-accent-violet',
-    peach: 'bg-gradient-to-br from-accent-peach to-accent-pink',
-  }[tone];
-
-  return (
-    <Card className="!p-7">
-      <div className="flex items-center justify-between mb-5">
-        <div
-          className={cn(
-            'h-12 w-12 grid place-items-center rounded-2xl text-white shadow-[0_10px_24px_rgba(124,92,255,0.4)]',
-            grad
-          )}
-        >
-          {icon}
-        </div>
-        {delta && <span className="chip !text-[10px]">{delta}</span>}
-      </div>
-      <div className="font-display font-extrabold text-4xl text-ink leading-none">{value}</div>
-      <div className="text-xs uppercase tracking-wider font-semibold text-ink-mute mt-3">
-        {label}
-      </div>
-    </Card>
-  );
+function ConnectedEmailActivity() {
+  const { status, loading } = useEmailFeed();
+  return <EmailActivity status={status} loading={loading} />;
 }
-
-function Row({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
-  return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2.5 min-w-0">
-        {icon}
-        <span className="text-sm font-semibold text-ink truncate">{label}</span>
-      </div>
-      <span className="text-xs font-bold text-ink-soft">{value}</span>
-    </div>
-  );
-}
-
 function FilterRow({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div>
