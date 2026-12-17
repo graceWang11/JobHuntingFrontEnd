@@ -34,6 +34,7 @@ import { useUser } from '../context/UserContext';
 import { DEFAULT_PREFERENCES, SALARY_MAX } from '../lib/userState';
 import { WORK_RIGHTS, workRightsError } from '../lib/workRights';
 import { WorkRightsFields } from '../components/WorkRightsFields';
+import { WorkExperience } from '../components/WorkExperience';
 import { POPULAR_LOCATIONS, POPULAR_ROLES } from '../data/locations';
 import { fetchSavedSkills, parseResumeSkills, resumeErrorMessage } from '../lib/resume';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
@@ -291,6 +292,7 @@ export function Onboarding() {
             </div>
           )}
           {step === 3 && (
+            <>
             <StepResume
               file={resumeFile}
               onUpload={onResume}
@@ -303,6 +305,8 @@ export function Onboarding() {
               onAddSkill={addSkill}
               onRemoveSkill={removeSkill}
             />
+            <WorkExperience />
+            </>
           )}
           {step === 4 && (
             <StepPreferences

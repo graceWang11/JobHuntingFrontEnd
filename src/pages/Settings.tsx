@@ -45,6 +45,7 @@ import { parseResumeSkills, resumeErrorMessage } from '../lib/resume';
 import { SALARY_MAX } from '../lib/userState';
 import { workRightsError } from '../lib/workRights';
 import { WorkRightsFields } from '../components/WorkRightsFields';
+import { WorkExperience } from '../components/WorkExperience';
 import { connectGoogle, connectLinkedIn, disconnect } from '../lib/integrations';
 import type { ExperienceLevel, JobType, UserPreferences } from '../lib/types';
 import { cn } from '../lib/cn';
@@ -52,6 +53,7 @@ import { cn } from '../lib/cn';
 const SECTIONS = [
   { id: 'profile', label: 'Profile', icon: UserIcon },
   { id: 'resume', label: 'Resume', icon: FileText },
+  { id: 'experience', label: 'Work experience', icon: FileText },
   { id: 'preferences', label: 'Job preferences', icon: SlidersHorizontal },
   { id: 'connections', label: 'Connections', icon: Link2 },
 ] as const;
@@ -614,6 +616,8 @@ export function Settings() {
             </Card>
           </ParallaxLayer>
         )}
+
+        {section === 'experience' && <Card className="!p-8"><WorkExperience /></Card>}
 
         {/* Connections */}
         {section === 'connections' && (
